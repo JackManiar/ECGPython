@@ -1,0 +1,6 @@
+!*.gitignore
+# Ignore everything
+*
+
+# Except Python files
+!*.py
