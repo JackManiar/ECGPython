@@ -41,7 +41,12 @@ def sigmoid(x):
 # def relu(x):
 #     return np.minimum(np.maximum(0, x + 1.3)-1.3, 1.3)
 
+def activation(x):
+    return np.clip(x, -1.30662, 1.30662)
+
+
 from scipy.signal import butter, filtfilt, lfilter
+
 
 
 def analog_adder_chain(signal, fs):
@@ -168,7 +173,7 @@ print(f"Applied voltage polarity to {len(voltages)} weight entries.")
 layer_info = {}
 
 for wname in weights.keys():
-    match = re.match(r'W(\d)(\d+)(\d+)', wname)
+    match = re.match(r'W(\d)(\d)(\d+)', wname)
     if match:
         layer, neuron, input_idx = map(int, match.groups())
         if layer not in layer_info:
@@ -180,39 +185,82 @@ sorted_layers = sorted(layer_info.keys())
 print("Detected layers:", sorted_layers)
 
 for L in sorted_layers:
+    layer_info[L]['neurons'] = sorted(layer_info[L]['neurons'])
+    layer_info[L]['inputs'] = sorted(layer_info[L]['inputs'])
     n_neurons = len(layer_info[L]['neurons'])
     n_inputs = len(layer_info[L]['inputs'])
     print(f"Layer {L}: {n_inputs} inputs → {n_neurons} neurons")
 
 # ------------------------------
-# Forward propagation
+# Forward propagation (old ltspice that had filter at every stage)
 # ------------------------------
 
+#  fs = 1 / (time[1] - time[0])  # actual sampling rate from CSV
+
+#  layer_outputs = {0: inputs}
+
+# for L in sorted_layers:
+#     prev_out = layer_outputs[L - 1]
+#     n_samples = prev_out.shape[0]
+#     n_inputs = prev_out.shape[1]
+#     n_neurons = len(layer_info[L]['neurons'])
+#     outputs = np.zeros((n_samples, n_neurons))
+
+#     for j in range(1, n_neurons + 1):
+#         neuron_sum = np.zeros(n_samples)
+#         for k in range(1, n_inputs + 1):
+#             key = f"W{L}{j}{k}"
+#             w = weights.get(key, 0)
+#             neuron_sum += w * prev_out[:, k - 1] 
+
+#         # linear propagation only
+#         neuron_shaped = analog_adder_chain(neuron_sum, fs)
+
+#         outputs[:, j - 1] = neuron_shaped  # no sigmoid anywhere
+
+#     layer_outputs[L] = sigmoid(outputs)
+
+# ------------------------------
+# Forward propagation (newer ltspice that has filter only at last layer)
+
+# ------------------------------
 fs = 1 / (time[1] - time[0])  # actual sampling rate from CSV
 
 layer_outputs = {0: inputs}
 
+last_layer = sorted_layers[-1]
+
 for L in sorted_layers:
     prev_out = layer_outputs[L - 1]
     n_samples = prev_out.shape[0]
-    n_inputs = prev_out.shape[1]
-    n_neurons = len(layer_info[L]['neurons'])
+    
+
+
+    neuron_list = layer_info[L]['neurons']
+    input_list = layer_info[L]['inputs']
+    n_neurons = len(neuron_list)
+    n_inputs = len(input_list)
+
     outputs = np.zeros((n_samples, n_neurons))
-
-    for j in range(1, n_neurons + 1):
+    for nj, neuron in enumerate(neuron_list):  # nj = 0-based index in array
         neuron_sum = np.zeros(n_samples)
-        for k in range(1, n_inputs + 1):
-            key = f"W{L}{j}{k}"
+        for ik, input_idx in enumerate(input_list):  # ik = 0-based index for prev_out
+            key = f"W{L}{neuron}{input_idx}"
             w = weights.get(key, 0)
-            neuron_sum += w * prev_out[:, k - 1] #changed to -=
+            neuron_sum += w * prev_out[:, ik]
 
-        # linear propagation only
-        neuron_shaped = analog_adder_chain(neuron_sum, fs)
+        # Internal layers: linear sum only
+        if L != last_layer:
+            outputs[:, nj] = neuron_sum
+        # Final layer: apply analog adder chain
+        else:
+            outputs[:, nj] = analog_adder_chain(neuron_sum, fs)
 
-        outputs[:, j - 1] = neuron_shaped  # no sigmoid anywhere
-
-    layer_outputs[L] = sigmoid(outputs)
-
+    # Apply sigmoid to hidden layers
+    if L != last_layer:
+        layer_outputs[L] = activation(outputs)
+    else:
+        layer_outputs[L] = outputs
 
 # ------------------------------
 # Diagnostics for first neuron
